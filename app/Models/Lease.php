@@ -115,6 +115,11 @@ class Lease extends Model
         return $this->hasMany(LeaseCancellation::class);
     }
 
+    public function terminations(): HasMany
+    {
+        return $this->hasMany(LeaseTermination::class);
+    }
+
     public function renewedFrom(): BelongsTo
     {
         return $this->belongsTo(self::class, 'renewed_from_lease_id');
