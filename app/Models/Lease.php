@@ -58,15 +58,13 @@ class Lease extends Model
             'start_date' => 'date',
             'end_date' => 'date',
             'actual_end_date' => 'date',
-
             'signed_at' => 'datetime',
             'approved_at' => 'datetime',
             'rejected_at' => 'datetime',
             'terminated_at' => 'datetime',
-
+            'cancelled_at' => 'datetime',
             'rent_amount' => 'decimal:2',
             'deposit_required' => 'decimal:2',
-
             'rent_due_day' => 'integer',
             'due_at_month_end' => 'boolean',
         ];
@@ -100,6 +98,21 @@ class Lease extends Model
     public function terminator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'terminated_by');
+    }
+
+    public function canceller(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cancelled_by');
+    }
+
+    public function rejections(): HasMany
+    {
+        return $this->hasMany(LeaseRejection::class);
+    }
+
+    public function cancellations(): HasMany
+    {
+        return $this->hasMany(LeaseCancellation::class);
     }
 
     public function renewedFrom(): BelongsTo
