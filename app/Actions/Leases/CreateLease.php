@@ -5,6 +5,7 @@ namespace App\Actions\Leases;
 use App\Models\Lease;
 use App\Models\Organization;
 use App\Models\Unit;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -148,6 +149,10 @@ class CreateLease
                 }
             }
 
+            $firstRecurringDueDate = $this->calculateFirstRecurringDueDate(
+                $validated
+            );
+
             $lease = $organization->leases()->make([
                 'tenant_id' => $tenant->id,
                 'unit_id' => $unit->id,
@@ -160,6 +165,7 @@ class CreateLease
                 'billing_frequency' => $validated['billing_frequency'],
                 'rent_due_day' => $validated['rent_due_day'] ?? 1,
                 'due_at_month_end' => $validated['due_at_month_end'] ?? false,
+                'first_recurring_due_date' => $firstRecurringDueDate,
                 'deposit_required' => $validated['deposit_required'] ?? 0,
                 'renewed_from_lease_id' => $renewedFrom?->id,
                 'notes' => $validated['notes'] ?? null,
@@ -173,6 +179,57 @@ class CreateLease
 
             return $lease;
         });
+    }
+
+    private function calculateFirstRecurringDueDate(
+        array $data
+    ): CarbonImmutable {
+        $startDate = CarbonImmutable::parse($data['start_date'])
+            ->startOfDay();
+
+        if ($data['billing_frequency'] === Lease::BILLING_WEEKLY) {
+            return $startDate;
+        }
+
+        $dueAtMonthEnd = $data['due_at_month_end'] ?? false;
+
+        $dueDay = $data['rent_due_day'] ?? 1;
+
+        $candidate = $this->dateInBillingMonth(
+            $startDate,
+            $dueDay,
+            $dueAtMonthEnd
+        );
+
+        if ($candidate->lt($startDate)) {
+            $nextMonth = $startDate
+                ->addMonthNoOverflow()
+                ->startOfMonth();
+
+            $candidate = $this->dateInBillingMonth(
+                $nextMonth,
+                $dueDay,
+                $dueAtMonthEnd
+            );
+        }
+
+        return $candidate;
+    }
+
+    private function dateInBillingMonth(
+        CarbonImmutable $month,
+        int $dueDay,
+        bool $dueAtMonthEnd
+    ): CarbonImmutable {
+        $month = $month->startOfMonth();
+
+        if ($dueAtMonthEnd) {
+            return $month->endOfMonth();
+        }
+
+        $day = min($dueDay, $month->daysInMonth);
+
+        return $month->setDay($day);
     }
 
     private function generateReference(): string

@@ -50,6 +50,7 @@ class Lease extends Model
         'deposit_required',
         'renewed_from_lease_id',
         'notes',
+        'first_recurring_due_date',
     ];
 
     protected function casts(): array
@@ -67,6 +68,7 @@ class Lease extends Model
             'deposit_required' => 'decimal:2',
             'rent_due_day' => 'integer',
             'due_at_month_end' => 'boolean',
+            'first_recurring_due_date' => 'date',
         ];
     }
 

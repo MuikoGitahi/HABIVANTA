@@ -371,4 +371,94 @@ class CreateLeaseTest extends TestCase
             'status' => Lease::STATUS_DRAFT,
         ]);
     }
+
+    private function createLeaseForAnchorTest(array $overrides = []): Lease
+    {
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization(
+            $owner,
+            str_replace('.', '-', uniqid('anchor-test-', true))
+        );
+        $tenant = $this->createTenant($organization);
+        $unit = $this->createUnit($this->createProperty($organization));
+
+        $data = array_merge(
+            $this->validLeaseData($tenant, $unit),
+            $overrides
+        );
+
+        return app(CreateLease::class)->handle($organization, $data);
+    }
+
+    public function test_weekly_lease_uses_commencement_date_as_billing_anchor(): void
+    {
+        $lease = $this->createLeaseForAnchorTest([
+            'start_date' => '2027-01-15',
+            'billing_frequency' => Lease::BILLING_WEEKLY,
+        ]);
+
+        $this->assertSame('2027-01-15', $lease->first_recurring_due_date->toDateString());
+    }
+
+    public function test_monthly_lease_uses_next_due_date_when_due_day_precedes_commencement(): void
+    {
+        $lease = $this->createLeaseForAnchorTest([
+            'start_date' => '2027-01-15',
+            'rent_due_day' => 1,
+        ]);
+
+        $this->assertSame('2027-02-01', $lease->first_recurring_due_date->toDateString());
+    }
+
+    public function test_monthly_lease_uses_due_date_on_or_after_commencement(): void
+    {
+        $lease = $this->createLeaseForAnchorTest([
+            'start_date' => '2027-01-10',
+            'rent_due_day' => 15,
+        ]);
+
+        $this->assertSame('2027-01-15', $lease->first_recurring_due_date->toDateString());
+    }
+
+    public function test_month_end_anchor_handles_leap_year_february(): void
+    {
+        $lease = $this->createLeaseForAnchorTest([
+            'start_date' => '2028-02-10',
+            'end_date' => '2028-12-31',
+            'due_at_month_end' => true,
+        ]);
+
+        $this->assertSame('2028-02-29', $lease->first_recurring_due_date->toDateString());
+    }
+
+    public function test_quarterly_semi_annual_and_annual_leases_use_first_applicable_due_date(): void
+    {
+        foreach ([
+            Lease::BILLING_QUARTERLY,
+            Lease::BILLING_SEMI_ANNUALLY,
+            Lease::BILLING_ANNUALLY,
+        ] as $frequency) {
+            $lease = $this->createLeaseForAnchorTest([
+                'start_date' => '2027-01-20',
+                'rent_due_day' => 15,
+                'billing_frequency' => $frequency,
+            ]);
+
+            $this->assertSame(
+                '2027-02-15',
+                $lease->first_recurring_due_date->toDateString(),
+                "Incorrect initial anchor for billing frequency: {$frequency}"
+            );
+        }
+    }
+
+    public function test_client_cannot_override_first_recurring_due_date(): void
+    {
+        $lease = $this->createLeaseForAnchorTest([
+            'start_date' => '2027-01-01',
+            'first_recurring_due_date' => '2030-06-15',
+        ]);
+
+        $this->assertSame('2027-01-01', $lease->first_recurring_due_date->toDateString());
+    }
 }
