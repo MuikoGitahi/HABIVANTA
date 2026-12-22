@@ -94,12 +94,18 @@ class BillingScheduleCalculator
                 ? $endDate
                 : $naturalPeriodEnd;
 
+            $isFinal = $periodEnd->toDateString()
+                === $endDate->toDateString();
+
             $periods[] = [
                 'start_date' => $periodStart,
                 'end_date' => $periodEnd,
+                'full_period_start_date' => $periodStart,
+                'full_period_end_date' => $naturalPeriodEnd,
                 'is_initial' => count($periods) === 0,
-                'is_final' => $periodEnd->toDateString() === $endDate->toDateString(),
-                'is_partial' => $periodEnd->toDateString() !== $naturalPeriodEnd->toDateString(),
+                'is_final' => $isFinal,
+                'is_partial' => $periodEnd->toDateString()
+                    !== $naturalPeriodEnd->toDateString(),
             ];
 
             $periodStart = $periodStart->addDays(7);
@@ -118,21 +124,31 @@ class BillingScheduleCalculator
         $periods = [];
 
         if ($anchor->gt($startDate)) {
-            $initialPeriodEnd = $anchor->subDay();
+            $naturalPeriodStart = $this->recurringDate(
+                $lease,
+                $anchor,
+                -1,
+                $intervalMonths
+            );
 
-            if ($initialPeriodEnd->gt($endDate)) {
-                $initialPeriodEnd = $endDate;
-            }
+            $naturalPeriodEnd = $anchor->subDay();
+
+            $periodEnd = $naturalPeriodEnd->gt($endDate)
+                ? $endDate
+                : $naturalPeriodEnd;
 
             $periods[] = [
                 'start_date' => $startDate,
-                'end_date' => $initialPeriodEnd,
+                'end_date' => $periodEnd,
+                'full_period_start_date' => $naturalPeriodStart,
+                'full_period_end_date' => $naturalPeriodEnd,
                 'is_initial' => true,
-                'is_final' => $initialPeriodEnd->toDateString() === $endDate->toDateString(),
+                'is_final' => $periodEnd->toDateString()
+                    === $endDate->toDateString(),
                 'is_partial' => true,
             ];
 
-            if ($initialPeriodEnd->toDateString() === $endDate->toDateString()) {
+            if ($periodEnd->toDateString() === $endDate->toDateString()) {
                 return $periods;
             }
         }
@@ -164,15 +180,19 @@ class BillingScheduleCalculator
                 ? $endDate
                 : $naturalPeriodEnd;
 
-            $isFinal = $periodEnd->toDateString() === $endDate->toDateString();
+            $isFinal = $periodEnd->toDateString()
+                === $endDate->toDateString();
 
             $periods[] = [
                 'start_date' => $periodStart,
                 'end_date' => $periodEnd,
+                'full_period_start_date' => $periodStart,
+                'full_period_end_date' => $naturalPeriodEnd,
                 'is_initial' => $periodNumber === 0
                     && $startDate->toDateString() === $anchor->toDateString(),
                 'is_final' => $isFinal,
-                'is_partial' => $periodEnd->toDateString() !== $naturalPeriodEnd->toDateString(),
+                'is_partial' => $periodEnd->toDateString()
+                    !== $naturalPeriodEnd->toDateString(),
             ];
 
             if ($isFinal) {
