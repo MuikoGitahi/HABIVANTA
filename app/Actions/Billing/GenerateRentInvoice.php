@@ -85,6 +85,17 @@ class GenerateRentInvoice
                 ]);
             }
 
+            // A terminated lease must have an explicitly recorded
+            // actual end date. Never fall back to its contractual end date.
+            if (
+                $lease->status === Lease::STATUS_TERMINATED
+                && $lease->actual_end_date === null
+            ) {
+                throw ValidationException::withMessages([
+                    'lease' => 'A terminated lease must have an actual termination date before rent invoices can be generated.',
+                ]);
+            }
+
             // Confirm that the lease's unit belongs to this organization.
             $unitExists = Unit::query()
                 ->whereKey($lease->unit_id)
