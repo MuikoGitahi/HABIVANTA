@@ -35,6 +35,11 @@ class Tenant extends Model
         return $this->hasMany(Lease::class);
     }
 
+    public function Invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class);
+    }
+
     public function getDisplayNameAttribute(): string
     {
         if ($this->tenant_type === 'business') {

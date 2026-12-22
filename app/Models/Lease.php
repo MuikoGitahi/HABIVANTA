@@ -131,4 +131,9 @@ class Lease extends Model
     {
         return $this->hasMany(self::class, 'renewed_from_lease_id');
     }
+
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class);
+    }
 }

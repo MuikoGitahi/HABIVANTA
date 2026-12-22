@@ -42,4 +42,14 @@ class Organization extends Model
     {
         return $this->hasMany(Lease::class);
     }
+
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class);
+    }
+
+    public function invoiceSequences(): HasMany
+    {
+        return $this->hasMany(InvoiceSequence::class);
+    }
 }
