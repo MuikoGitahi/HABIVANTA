@@ -52,4 +52,9 @@ class Organization extends Model
     {
         return $this->hasMany(InvoiceSequence::class);
     }
+
+    public function invoiceVoidings(): HasMany
+    {
+        return $this->hasMany(InvoiceVoiding::class);
+    }
 }

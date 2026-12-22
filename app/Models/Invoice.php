@@ -73,6 +73,11 @@ class Invoice extends Model
         return $this->hasMany(InvoiceItem::class);
     }
 
+    public function voidings(): HasMany
+    {
+        return $this->hasMany(InvoiceVoiding::class);
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
