@@ -57,4 +57,14 @@ class Organization extends Model
     {
         return $this->hasMany(InvoiceVoiding::class);
     }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(Payment::class);
+    }
+
+    public function paymentSequences(): HasMany
+    {
+        return $this->hasMany(PaymentSequence::class);
+    }
 }

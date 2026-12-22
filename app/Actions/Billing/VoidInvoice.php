@@ -20,7 +20,6 @@ class VoidInvoice
         User $actor,
         string $reason
     ): Invoice {
-        // Normalize the reason before validating and storing it.
         $reason = trim($reason);
 
         Validator::make(
@@ -40,8 +39,6 @@ class VoidInvoice
             $actor,
             $reason
         ): Invoice {
-            // Only active owners, administrators, and managers
-            // may void invoices.
             $membership = $organization->memberships()
                 ->where('user_id', $actor->id)
                 ->where('status', OrganizationMembership::STATUS_ACTIVE)
@@ -53,7 +50,6 @@ class VoidInvoice
                 );
             }
 
-            // The organization must still be active.
             $organizationIsActive = Organization::query()
                 ->whereKey($organization->id)
                 ->where('status', 'active')
@@ -65,23 +61,31 @@ class VoidInvoice
                 );
             }
 
-            // Scope the invoice to the organization and lock it
-            // to prevent concurrent voiding.
+            // Lock the invoice before checking its payment history.
+            // AllocatePayment also locks this invoice before creating
+            // an allocation, preventing a concurrent allocation from
+            // slipping through while this transaction is voiding it.
             $invoice = $organization->invoices()
                 ->whereKey($invoice->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // Only issued invoices may be voided.
             if (! $invoice->isIssued()) {
                 throw ValidationException::withMessages([
                     'invoice' => 'Only issued invoices can be voided. Draft or already voided invoices cannot be voided.',
                 ]);
             }
 
-            // Record a single permanent audit entry.
-            // The unique invoice constraint provides an additional
-            // database-level safeguard against duplicate records.
+            // Payment allocation history is permanent. Even if an
+            // allocation has subsequently been reversed, the invoice
+            // must not be voided because it has participated in a
+            // recorded financial transaction.
+            if ($invoice->paymentAllocations()->exists()) {
+                throw ValidationException::withMessages([
+                    'invoice' => 'This invoice cannot be voided because it has payment allocation history. Reverse or correct the relevant financial transactions instead.',
+                ]);
+            }
+
             $voidedAt = CarbonImmutable::now();
 
             $invoice->voided_by = $actor->id;

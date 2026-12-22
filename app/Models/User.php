@@ -58,6 +58,30 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
             ->withTimestamps();
     }
 
+    /**
+     * Get all payments recorded by the user.
+     */
+    public function recordedPayments(): HasMany
+    {
+        return $this->hasMany(Payment::class, 'recorded_by');
+    }
+
+    /**
+     * Get all payment allocations made by the user.
+     */
+    public function allocatedPayments(): HasMany
+    {
+        return $this->hasMany(PaymentAllocation::class, 'allocated_by');
+    }
+
+    /**
+     * Get all payment reversals performed by the user.
+     */
+    public function paymentReversals(): HasMany
+    {
+        return $this->hasMany(PaymentReversal::class, 'reversed_by');
+    }
+
     protected function casts(): array
     {
         return [

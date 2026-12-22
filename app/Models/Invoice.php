@@ -9,11 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Invoice extends Model
 {
     public const STATUS_DRAFT = 'draft';
-
     public const STATUS_ISSUED = 'issued';
-
     public const STATUS_VOIDED = 'voided';
-
     public const TYPE_RENT = 'rent';
 
     protected $fillable = [
@@ -76,6 +73,11 @@ class Invoice extends Model
     public function voidings(): HasMany
     {
         return $this->hasMany(InvoiceVoiding::class);
+    }
+
+    public function paymentAllocations(): HasMany
+    {
+        return $this->hasMany(PaymentAllocation::class);
     }
 
     public function creator(): BelongsTo
