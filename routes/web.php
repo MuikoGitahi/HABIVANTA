@@ -5,12 +5,16 @@ use Illuminate\Support\Facades\Route;
 Route::view('/', 'welcome')->name('home');
 
 Route::middleware(['auth', 'verified'])->group(function () {
-    Route::view('dashboard', 'dashboard')->name('dashboard');
+    Route::livewire('/dashboard', 'pages::dashboard')
+        ->name('dashboard');
 
     Route::middleware(['organization.access'])
         ->prefix('organizations/{organization}')
         ->name('organizations.')
         ->group(function () {
+            Route::livewire('/dashboard', 'pages::organizations.dashboard')
+                ->name('dashboard');
+
             Route::livewire('/workspace', 'pages::organizations.workspace')
                 ->name('workspace');
 
