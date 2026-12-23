@@ -4,6 +4,7 @@ use App\Actions\Units\CreateUnit;
 use App\Actions\Units\UpdateUnit;
 use App\Models\Organization;
 use App\Models\Unit;
+use App\Services\Portfolio\PortfolioOccupancyService;
 use Illuminate\Http\Request;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
@@ -153,6 +154,16 @@ class extends Component
             ->get();
     }
 
+    /**
+     * Shared occupancy calculation used by the dashboard and Units page.
+     */
+    #[Computed]
+    public function occupancy(): array
+    {
+        return app(PortfolioOccupancyService::class)
+            ->calculate($this->organization);
+    }
+
     #[Computed]
     public function units()
     {
@@ -209,45 +220,31 @@ class extends Component
     #[Computed]
     public function totalUnits(): int
     {
-        return Unit::query()
-            ->whereHas('property', function ($query) {
-                $query->where(
-                    'organization_id',
-                    $this->organization->id
-                );
-            })
-            ->count();
+        return $this->occupancy['total_units'];
     }
 
     #[Computed]
     public function occupiedUnits(): int
     {
-        return $this->countUnitsByStatus('occupied');
+        return $this->occupancy['occupied_units'];
     }
 
     #[Computed]
     public function availableUnits(): int
     {
-        return $this->countUnitsByStatus('available');
+        return $this->occupancy['vacant_units'];
     }
 
     #[Computed]
     public function maintenanceUnits(): int
     {
-        return $this->countUnitsByStatus('maintenance');
+        return $this->occupancy['maintenance_units'];
     }
 
-    private function countUnitsByStatus(string $status): int
+    #[Computed]
+    public function inactiveUnits(): int
     {
-        return Unit::query()
-            ->whereHas('property', function ($query) {
-                $query->where(
-                    'organization_id',
-                    $this->organization->id
-                );
-            })
-            ->where('status', $status)
-            ->count();
+        return $this->occupancy['inactive_units'];
     }
 
     private function resetUnitForm(): void
@@ -332,6 +329,8 @@ class extends Component
 
     public function createUnit(CreateUnit $action): void
     {
+        $this->authorizeUnitEditor();
+
         $this->resetValidation();
 
         $validated = $this->validate([
@@ -365,10 +364,12 @@ class extends Component
 
         unset(
             $this->units,
+            $this->occupancy,
             $this->totalUnits,
             $this->occupiedUnits,
             $this->availableUnits,
-            $this->maintenanceUnits
+            $this->maintenanceUnits,
+            $this->inactiveUnits
         );
 
         session()->flash('success', 'Unit registered successfully.');
@@ -404,13 +405,9 @@ class extends Component
             'area_sqm' => ['nullable', 'numeric', 'gt:0', 'max:99999999.99'],
             'market_rent' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
             'deposit_required' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
-            'status' => ['required', 'in:available,maintenance,inactive,occupied'],
+            'status' => ['required', 'in:available,maintenance,inactive'],
             'description' => ['nullable', 'string'],
         ]);
-
-        if ($unit->status === 'occupied') {
-            $validated['status'] = 'occupied';
-        }
 
         $action->handle(
             $this->organization,
@@ -422,10 +419,12 @@ class extends Component
 
         unset(
             $this->units,
+            $this->occupancy,
             $this->totalUnits,
             $this->occupiedUnits,
             $this->availableUnits,
-            $this->maintenanceUnits
+            $this->maintenanceUnits,
+            $this->inactiveUnits
         );
 
         session()->flash('success', 'Unit updated successfully.');
@@ -465,13 +464,15 @@ class extends Component
         </div>
     @endif
 
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         @foreach ([
-            ['label' => 'Total units', 'value' => $this->totalUnits, 'note' => 'Across your portfolio'],
-            ['label' => 'Occupied', 'value' => $this->occupiedUnits, 'note' => 'Currently occupied'],
-            ['label' => 'Available', 'value' => $this->availableUnits, 'note' => 'Ready for occupation'],
-            ['label' => 'Maintenance', 'value' => $this->maintenanceUnits, 'note' => 'Under maintenance'],
+            ['label' => 'Total units', 'value' => $this->totalUnits, 'note' => 'Units in active properties'],
+            ['label' => 'Occupied', 'value' => $this->occupiedUnits, 'note' => 'Based on current leases'],
+            ['label' => 'Vacant', 'value' => $this->availableUnits, 'note' => 'No current or future approved lease'],
+            ['label' => 'Maintenance', 'value' => $this->maintenanceUnits, 'note' => 'Units under maintenance'],
+            ['label' => 'Inactive', 'value' => $this->inactiveUnits, 'note' => 'Inactive units'],
         ] as $card)
+
             <div class="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
                 <p class="text-sm text-zinc-500 dark:text-zinc-400">
                     {{ $card['label'] }}
@@ -523,7 +524,7 @@ class extends Component
 
                     <select wire:model.live="statusFilter" class="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-600 dark:bg-zinc-800 dark:text-white">
                         <option value="">All statuses</option>
-                        @foreach (['available', 'occupied', 'maintenance', 'inactive'] as $status)
+                        @foreach (['available', 'maintenance', 'inactive'] as $status)
                             <option value="{{ $status }}">{{ ucfirst($status) }}</option>
                         @endforeach
                     </select>
@@ -566,7 +567,7 @@ class extends Component
                                 {{ $unit->market_rent !== null ? 'KES ' . number_format((float) $unit->market_rent, 2) : 'Not set' }}
                             </td>
                             <td class="px-5 py-4">
-                                <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-medium {{ $unit->status === 'available' ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300' : ($unit->status === 'occupied' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : ($unit->status === 'maintenance' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300')) }}">
+                                <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-medium {{ $unit->status === 'available' ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300' : ($unit->status === 'maintenance' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300') }}">
                                     {{ ucfirst($unit->status) }}
                                 </span>
                             </td>
@@ -730,20 +731,11 @@ class extends Component
                     <div>
                         <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">Status</label>
 
-                        @if ($editingUnitId !== null && $status === 'occupied')
-                            <div class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm font-medium text-blue-700 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-300">
-                                Occupied
-                            </div>
-                            <p class="mt-1 text-xs text-zinc-500">
-                                Occupancy is managed through lease records. This status cannot be changed manually.
-                            </p>
-                        @else
-                            <select wire:model="status" class="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm dark:border-zinc-600 dark:bg-zinc-800 dark:text-white">
-                                <option value="available">Available</option>
-                                <option value="maintenance">Maintenance</option>
-                                <option value="inactive">Inactive</option>
-                            </select>
-                        @endif
+                        <select wire:model="status" class="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm dark:border-zinc-600 dark:bg-zinc-800 dark:text-white">
+                            <option value="available">Available</option>
+                            <option value="maintenance">Maintenance</option>
+                            <option value="inactive">Inactive</option>
+                        </select>
 
                         @error('status') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
                     </div>

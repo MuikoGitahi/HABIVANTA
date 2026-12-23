@@ -16,6 +16,7 @@ class Organization extends Model
         'slug',
         'created_by',
         'status',
+        'timezone',
     ];
 
     public function creator(): BelongsTo
