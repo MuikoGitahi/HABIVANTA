@@ -82,7 +82,6 @@ class CreateUnit
                 'string',
                 Rule::in([
                     'available',
-                    'occupied',
                     'maintenance',
                     'inactive',
                 ]),

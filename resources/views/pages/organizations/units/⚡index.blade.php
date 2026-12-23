@@ -1,6 +1,7 @@
 <?php
 
 use App\Actions\Units\CreateUnit;
+use App\Actions\Units\UpdateUnit;
 use App\Models\Organization;
 use App\Models\Unit;
 use Illuminate\Http\Request;
@@ -23,6 +24,9 @@ class extends Component
     #[Locked]
     public string $organizationSlug = '';
 
+    #[Locked]
+    public ?int $editingUnitId = null;
+
     public string $search = '';
     public string $propertyFilter = '';
     public string $typeFilter = '';
@@ -31,6 +35,7 @@ class extends Component
     public bool $showCreateForm = false;
 
     public string $property_id = '';
+    public string $editingPropertyName = '';
     public string $unit_number = '';
     public string $unit_type = '';
     public string $floor = '';
@@ -76,6 +81,28 @@ class extends Component
         $this->organization = $organization;
     }
 
+    private function authorizeUnitEditor(): void
+    {
+        $user = auth()->user();
+
+        abort_unless($user, 401);
+
+        $membership = $this->organization->memberships()
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->first();
+
+        abort_unless(
+            $membership && $membership->hasRole([
+                'owner',
+                'admin',
+                'manager',
+            ]),
+            403,
+            'You are not authorized to edit units in this organization.'
+        );
+    }
+
     public function updatedSearch(): void
     {
         $this->resetPage();
@@ -94,6 +121,27 @@ class extends Component
     public function updatedStatusFilter(): void
     {
         $this->resetPage();
+    }
+
+    #[Computed]
+    public function canEditUnits(): bool
+    {
+        $user = auth()->user();
+
+        if (! $user) {
+            return false;
+        }
+
+        $membership = $this->organization->memberships()
+            ->where('user_id', $user->id)
+            ->where('status', 'active')
+            ->first();
+
+        return $membership !== null && $membership->hasRole([
+            'owner',
+            'admin',
+            'manager',
+        ]);
     }
 
     #[Computed]
@@ -202,12 +250,12 @@ class extends Component
             ->count();
     }
 
-    public function openCreateForm(): void
+    private function resetUnitForm(): void
     {
-        $this->resetValidation();
-
         $this->reset([
+            'editingUnitId',
             'property_id',
+            'editingPropertyName',
             'unit_number',
             'unit_type',
             'floor',
@@ -220,6 +268,58 @@ class extends Component
         ]);
 
         $this->status = 'available';
+    }
+
+    public function openCreateForm(): void
+    {
+        $this->resetValidation();
+        $this->resetUnitForm();
+
+        $this->showCreateForm = true;
+    }
+
+    public function openEditForm(int $unitId): void
+    {
+        $this->authorizeUnitEditor();
+
+        $this->resetValidation();
+
+        $unit = Unit::query()
+            ->with('property')
+            ->whereHas('property', function ($query) {
+                $query->where(
+                    'organization_id',
+                    $this->organization->id
+                );
+            })
+            ->findOrFail($unitId);
+
+        $this->resetUnitForm();
+
+        $this->editingUnitId = $unit->id;
+        $this->property_id = (string) $unit->property_id;
+        $this->editingPropertyName = $unit->property->name;
+        $this->unit_number = $unit->unit_number;
+        $this->unit_type = $unit->unit_type;
+        $this->floor = $unit->floor ?? '';
+        $this->bedrooms = $unit->bedrooms !== null
+            ? (string) $unit->bedrooms
+            : '';
+        $this->bathrooms = $unit->bathrooms !== null
+            ? (string) $unit->bathrooms
+            : '';
+        $this->area_sqm = $unit->area_sqm !== null
+            ? (string) $unit->area_sqm
+            : '';
+        $this->market_rent = $unit->market_rent !== null
+            ? (string) $unit->market_rent
+            : '';
+        $this->deposit_required = $unit->deposit_required !== null
+            ? (string) $unit->deposit_required
+            : '';
+        $this->status = $unit->status;
+        $this->description = $unit->description ?? '';
+
         $this->showCreateForm = true;
     }
 
@@ -227,6 +327,7 @@ class extends Component
     {
         $this->showCreateForm = false;
         $this->resetValidation();
+        $this->resetUnitForm();
     }
 
     public function createUnit(CreateUnit $action): void
@@ -247,11 +348,10 @@ class extends Component
             'area_sqm' => ['nullable', 'numeric', 'gt:0', 'max:99999999.99'],
             'market_rent' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
             'deposit_required' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
-            'status' => ['required', 'in:available,occupied,maintenance,inactive'],
+            'status' => ['required', 'in:available,maintenance,inactive'],
             'description' => ['nullable', 'string'],
         ]);
 
-        // Only resolve properties belonging to the active organization.
         $property = $this->organization
             ->properties()
             ->findOrFail($validated['property_id']);
@@ -260,23 +360,7 @@ class extends Component
 
         $action->handle($property, $validated);
 
-        $this->showCreateForm = false;
-
-        $this->reset([
-            'property_id',
-            'unit_number',
-            'unit_type',
-            'floor',
-            'bedrooms',
-            'bathrooms',
-            'area_sqm',
-            'market_rent',
-            'deposit_required',
-            'description',
-        ]);
-
-        $this->status = 'available';
-
+        $this->closeCreateForm();
         $this->resetPage();
 
         unset(
@@ -288,6 +372,63 @@ class extends Component
         );
 
         session()->flash('success', 'Unit registered successfully.');
+    }
+
+    public function updateUnit(UpdateUnit $action): void
+    {
+        $this->authorizeUnitEditor();
+
+        abort_unless($this->editingUnitId !== null, 404);
+
+        $this->resetValidation();
+
+        $unit = Unit::query()
+            ->whereHas('property', function ($query) {
+                $query->where(
+                    'organization_id',
+                    $this->organization->id
+                );
+            })
+            ->findOrFail($this->editingUnitId);
+
+        $validated = $this->validate([
+            'unit_number' => ['required', 'string', 'max:100'],
+            'unit_type' => [
+                'required',
+                'string',
+                'in:studio,bedsitter,one_bedroom,two_bedroom,three_bedroom,four_plus_bedroom,house,office,shop,warehouse,other',
+            ],
+            'floor' => ['nullable', 'string', 'max:100'],
+            'bedrooms' => ['nullable', 'integer', 'min:0', 'max:255'],
+            'bathrooms' => ['nullable', 'integer', 'min:0', 'max:255'],
+            'area_sqm' => ['nullable', 'numeric', 'gt:0', 'max:99999999.99'],
+            'market_rent' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
+            'deposit_required' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
+            'status' => ['required', 'in:available,maintenance,inactive,occupied'],
+            'description' => ['nullable', 'string'],
+        ]);
+
+        if ($unit->status === 'occupied') {
+            $validated['status'] = 'occupied';
+        }
+
+        $action->handle(
+            $this->organization,
+            $unit,
+            $validated
+        );
+
+        $this->closeCreateForm();
+
+        unset(
+            $this->units,
+            $this->totalUnits,
+            $this->occupiedUnits,
+            $this->availableUnits,
+            $this->maintenanceUnits
+        );
+
+        session()->flash('success', 'Unit updated successfully.');
     }
 };
 ?>
@@ -400,6 +541,9 @@ class extends Component
                         <th class="px-5 py-4 font-medium">Floor</th>
                         <th class="px-5 py-4 font-medium">Monthly rent</th>
                         <th class="px-5 py-4 font-medium">Status</th>
+                        @if ($this->canEditUnits)
+                            <th class="px-5 py-4 text-right font-medium">Actions</th>
+                        @endif
                     </tr>
                 </thead>
 
@@ -426,10 +570,21 @@ class extends Component
                                     {{ ucfirst($unit->status) }}
                                 </span>
                             </td>
+                            @if ($this->canEditUnits)
+                                <td class="px-5 py-4 text-right">
+                                    <button
+                                        type="button"
+                                        wire:click="openEditForm({{ $unit->id }})"
+                                        class="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-green-600 hover:text-green-700 dark:border-zinc-600 dark:text-zinc-300 dark:hover:text-green-400"
+                                    >
+                                        Edit
+                                    </button>
+                                </td>
+                            @endif
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="6" class="px-5 py-14 text-center">
+                            <td colspan="{{ $this->canEditUnits ? 7 : 6 }}" class="px-5 py-14 text-center">
                                 <h3 class="font-medium text-zinc-900 dark:text-white">
                                     No units found
                                 </h3>
@@ -474,10 +629,10 @@ class extends Component
                 <div class="flex items-center justify-between border-b border-zinc-200 px-6 py-5 dark:border-zinc-700">
                     <div>
                         <h2 class="text-lg font-semibold text-zinc-900 dark:text-white">
-                            Register a unit
+                            {{ $editingUnitId !== null ? 'Edit unit' : 'Register a unit' }}
                         </h2>
                         <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-                            Add a rental unit to one of your properties.
+                            {{ $editingUnitId !== null ? 'Update the details of this rental unit.' : 'Add a rental unit to one of your properties.' }}
                         </p>
                     </div>
                     <button type="button" wire:click="closeCreateForm" class="text-xl text-zinc-400 hover:text-zinc-700 dark:hover:text-white" aria-label="Close">
@@ -485,20 +640,34 @@ class extends Component
                     </button>
                 </div>
 
-                <form wire:submit="createUnit" class="space-y-5 p-6">
+                <form wire:submit="{{ $editingUnitId !== null ? 'updateUnit' : 'createUnit' }}" class="space-y-5 p-6">
 
-                    <div>
-                        <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">
-                            Property *
-                        </label>
-                        <select wire:model="property_id" class="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm dark:border-zinc-600 dark:bg-zinc-800 dark:text-white">
-                            <option value="">Select property</option>
-                            @foreach ($this->properties as $property)
-                                <option value="{{ $property->id }}">{{ $property->name }}</option>
-                            @endforeach
-                        </select>
-                        @error('property_id') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
-                    </div>
+                    @if ($editingUnitId !== null)
+                        <div>
+                            <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                                Property
+                            </label>
+                            <div class="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2.5 text-sm text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                                {{ $editingPropertyName }}
+                            </div>
+                            <p class="mt-1 text-xs text-zinc-500">
+                                A unit cannot be reassigned to another property.
+                            </p>
+                        </div>
+                    @else
+                        <div>
+                            <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                                Property *
+                            </label>
+                            <select wire:model="property_id" class="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm dark:border-zinc-600 dark:bg-zinc-800 dark:text-white">
+                                <option value="">Select property</option>
+                                @foreach ($this->properties as $property)
+                                    <option value="{{ $property->id }}">{{ $property->name }}</option>
+                                @endforeach
+                            </select>
+                            @error('property_id') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
+                        </div>
+                    @endif
 
                     <div class="grid gap-5 sm:grid-cols-2">
                         <div>
@@ -560,12 +729,22 @@ class extends Component
 
                     <div>
                         <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">Status</label>
-                        <select wire:model="status" class="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm dark:border-zinc-600 dark:bg-zinc-800 dark:text-white">
-                            <option value="available">Available</option>
-                            <option value="occupied">Occupied</option>
-                            <option value="maintenance">Maintenance</option>
-                            <option value="inactive">Inactive</option>
-                        </select>
+
+                        @if ($editingUnitId !== null && $status === 'occupied')
+                            <div class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm font-medium text-blue-700 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-300">
+                                Occupied
+                            </div>
+                            <p class="mt-1 text-xs text-zinc-500">
+                                Occupancy is managed through lease records. This status cannot be changed manually.
+                            </p>
+                        @else
+                            <select wire:model="status" class="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm dark:border-zinc-600 dark:bg-zinc-800 dark:text-white">
+                                <option value="available">Available</option>
+                                <option value="maintenance">Maintenance</option>
+                                <option value="inactive">Inactive</option>
+                            </select>
+                        @endif
+
                         @error('status') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
                     </div>
 
@@ -579,9 +758,13 @@ class extends Component
                         <button type="button" wire:click="closeCreateForm" class="rounded-lg border border-zinc-300 px-4 py-2.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-600 dark:text-zinc-300 dark:hover:bg-zinc-800">
                             Cancel
                         </button>
-                        <button type="submit" wire:loading.attr="disabled" wire:target="createUnit" class="rounded-lg bg-green-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-60">
-                            <span wire:loading.remove wire:target="createUnit">Save unit</span>
-                            <span wire:loading wire:target="createUnit">Saving...</span>
+                        <button type="submit" wire:loading.attr="disabled" wire:target="createUnit,updateUnit" class="rounded-lg bg-green-700 px-5 py-2.5 text-sm font-medium text-white hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-60">
+                            <span wire:loading.remove wire:target="createUnit,updateUnit">
+                                {{ $editingUnitId !== null ? 'Save changes' : 'Save unit' }}
+                            </span>
+                            <span wire:loading wire:target="createUnit,updateUnit">
+                                Saving...
+                            </span>
                         </button>
                     </div>
                 </form>
