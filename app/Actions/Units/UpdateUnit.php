@@ -57,10 +57,6 @@ class UpdateUnit
                 404
             );
 
-            $allowedStatuses = $lockedUnit->status === 'occupied'
-                ? ['occupied']
-                : ['available', 'maintenance', 'inactive'];
-
             $validated = Validator::make($data, [
                 'unit_number' => [
                     'required',
@@ -113,7 +109,11 @@ class UpdateUnit
                 'status' => [
                     'required',
                     'string',
-                    Rule::in($allowedStatuses),
+                    Rule::in([
+                        'available',
+                        'maintenance',
+                        'inactive',
+                    ]),
                 ],
                 'description' => ['nullable', 'string'],
             ])->validate();

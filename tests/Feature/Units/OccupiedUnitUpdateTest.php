@@ -6,7 +6,9 @@ use App\Actions\Units\UpdateUnit;
 use App\Models\Organization;
 use App\Models\OrganizationMembership;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -14,7 +16,7 @@ class OccupiedUnitUpdateTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function createTestUnit(string $status): array
+    private function createTestUnit(string $status = 'available'): array
     {
         $owner = User::factory()->create();
 
@@ -50,9 +52,9 @@ class OccupiedUnitUpdateTest extends TestCase
         return [$owner, $organization, $unit];
     }
 
-    public function test_occupied_unit_can_be_edited_without_changing_its_status(): void
+    public function test_available_unit_can_be_changed_to_another_operational_status(): void
     {
-        [$owner, $organization, $unit] = $this->createTestUnit('occupied');
+        [$owner, $organization, $unit] = $this->createTestUnit();
 
         $this->actingAs($owner);
 
@@ -68,18 +70,18 @@ class OccupiedUnitUpdateTest extends TestCase
                 'area_sqm' => 80,
                 'market_rent' => 20000,
                 'deposit_required' => 20000,
-                'status' => 'occupied',
-                'description' => 'Updated occupied unit.',
+                'status' => 'maintenance',
+                'description' => 'Updated unit.',
             ]
         );
 
-        $this->assertSame('occupied', $updated->status);
+        $this->assertSame('maintenance', $updated->status);
         $this->assertSame('two_bedroom', $updated->unit_type);
         $this->assertSame('Second Floor', $updated->floor);
 
         $this->assertDatabaseHas('units', [
             'id' => $unit->id,
-            'status' => 'occupied',
+            'status' => 'maintenance',
             'unit_type' => 'two_bedroom',
             'floor' => 'Second Floor',
         ]);
@@ -87,7 +89,7 @@ class OccupiedUnitUpdateTest extends TestCase
 
     public function test_available_unit_cannot_be_manually_changed_to_occupied(): void
     {
-        [$owner, $organization, $unit] = $this->createTestUnit('available');
+        [$owner, $organization, $unit] = $this->createTestUnit();
 
         $this->actingAs($owner);
 
@@ -113,31 +115,23 @@ class OccupiedUnitUpdateTest extends TestCase
         ]);
     }
 
-    public function test_occupied_unit_cannot_be_changed_to_another_status(): void
+    public function test_database_rejects_creation_of_a_unit_with_occupied_status(): void
     {
-        [$owner, $organization, $unit] = $this->createTestUnit('occupied');
-
-        $this->actingAs($owner);
-
-        try {
-            app(UpdateUnit::class)->handle(
-                $organization,
-                $unit,
-                [
-                    'unit_number' => 'A01',
-                    'unit_type' => 'one_bedroom',
-                    'status' => 'maintenance',
-                ]
+        if (DB::getDriverName() !== 'pgsql') {
+            $this->markTestSkipped(
+                'The units status CHECK constraint is PostgreSQL-specific.'
             );
-
-            $this->fail('An occupied unit must retain its occupied status.');
-        } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('status', $exception->errors());
         }
 
-        $this->assertDatabaseHas('units', [
-            'id' => $unit->id,
+        [, , $unit] = $this->createTestUnit();
+
+        $this->expectException(QueryException::class);
+
+        $unit->property->units()->create([
+            'unit_number' => 'A02',
+            'unit_type' => 'one_bedroom',
             'status' => 'occupied',
+            'market_rent' => 15000,
         ]);
     }
 }
