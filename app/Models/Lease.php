@@ -122,6 +122,16 @@ class Lease extends Model
         return $this->hasMany(LeaseTermination::class);
     }
 
+    public function activations(): HasMany
+    {
+        return $this->hasMany(LeaseActivation::class);
+    }
+
+    public function expirations(): HasMany
+    {
+        return $this->hasMany(LeaseExpiration::class);
+    }
+
     public function renewedFrom(): BelongsTo
     {
         return $this->belongsTo(self::class, 'renewed_from_lease_id');

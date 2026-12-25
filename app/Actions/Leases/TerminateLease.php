@@ -2,16 +2,19 @@
 
 namespace App\Actions\Leases;
 
+
 use App\Models\Lease;
 use App\Models\LeaseTermination;
 use App\Models\Organization;
 use App\Models\OrganizationMembership;
 use App\Models\Unit;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
+
 
 class TerminateLease
 {
@@ -50,12 +53,17 @@ class TerminateLease
             ]
         )->validate();
 
+        $timezone = $organization->timezone ?: config('app.timezone');
+
+        $localToday = CarbonImmutable::now($timezone)->toDateString();
+
         return DB::transaction(function () use (
             $organization,
             $lease,
             $actor,
             $terminationDate,
-            $reason
+            $reason,
+            $localToday
         ) {
             $membership = $organization->memberships()
                 ->where('user_id', $actor->id)
@@ -85,21 +93,19 @@ class TerminateLease
                 ->firstOrFail();
 
             // Lock the unit first to maintain the same lock order
-            // used by the lease approval workflow.
+            // used by the other lease lifecycle actions.
+            // Unit and property availability must not prevent termination.
             $unit = Unit::query()
                 ->whereKey($scopedLease->unit_id)
-                ->whereNotIn('status', ['maintenance', 'inactive'])
                 ->whereHas('property', function ($query) use ($organization) {
-                    $query
-                        ->where('organization_id', $organization->id)
-                        ->where('status', 'active');
+                    $query->where('organization_id', $organization->id);
                 })
                 ->lockForUpdate()
                 ->first();
 
             if (! $unit) {
                 throw ValidationException::withMessages([
-                    'unit_id' => 'The lease unit is no longer eligible for termination.',
+                    'unit_id' => 'The lease unit could not be verified.',
                 ]);
             }
 
@@ -115,14 +121,28 @@ class TerminateLease
                 ]);
             }
 
-            if ($lease->status !== Lease::STATUS_ACTIVE) {
+            if (! in_array($lease->status, [
+                Lease::STATUS_APPROVED,
+                Lease::STATUS_ACTIVE,
+            ], true)) {
                 throw ValidationException::withMessages([
-                    'status' => 'Only active leases can be terminated.',
+                    'status' => 'Only approved or active leases can be terminated.',
                 ]);
             }
 
             $startDate = $lease->start_date->toDateString();
             $contractualEndDate = $lease->end_date?->toDateString();
+
+            // An approved lease can only be terminated once its
+            // contractual commencement date has arrived.
+            if (
+                $lease->status === Lease::STATUS_APPROVED
+                && $startDate > $localToday
+            ) {
+                throw ValidationException::withMessages([
+                    'status' => 'An approved lease cannot be terminated before its commencement date.',
+                ]);
+            }
 
             if ($terminationDate < $startDate) {
                 throw ValidationException::withMessages([
@@ -154,8 +174,7 @@ class TerminateLease
 
             $lease->terminations()->save($termination);
 
-            // Update the current lease termination details.
-            // The original contractual end_date is deliberately preserved.
+            // Preserve the original contractual end_date.
             $lease->actual_end_date = $terminationDate;
             $lease->status = Lease::STATUS_TERMINATED;
             $lease->terminated_by = $actor->id;

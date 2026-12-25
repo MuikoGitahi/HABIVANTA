@@ -12,6 +12,7 @@ use App\Models\OrganizationMembership;
 use App\Models\Tenant;
 use App\Models\Unit;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -29,6 +30,7 @@ class TerminateLeaseTest extends TestCase
             'slug' => $slug,
             'created_by' => $owner->id,
             'status' => 'active',
+            'timezone' => 'Africa/Nairobi',
         ]);
 
         OrganizationMembership::create([
@@ -91,9 +93,11 @@ class TerminateLeaseTest extends TestCase
         User $actor,
         Tenant $tenant,
         Unit $unit,
-        string $startDate = '2027-01-01',
+        ?string $startDate = null,
         ?string $endDate = '2027-12-31'
     ): Lease {
+        $startDate ??= '2027-01-01';
+
         $lease = app(CreateLease::class)->handle($organization, [
             'tenant_id' => $tenant->id,
             'unit_id' => $unit->id,
@@ -329,18 +333,61 @@ class TerminateLeaseTest extends TestCase
         $this->terminate($organization, $lease, $owner);
     }
 
-    public function test_approved_lease_cannot_be_terminated(): void
+    public function test_approved_lease_can_be_terminated_on_commencement_date(): void
     {
         $owner = User::factory()->create();
         $organization = $this->createOrganization($owner, 'terminate-approved');
         $tenant = $this->createTenant($organization);
         $unit = $this->createUnit($organization);
 
-        $lease = $this->createActiveLease(
+        $today = CarbonImmutable::now('Africa/Nairobi')->toDateString();
+
+        $lease = $this->createPendingLease(
             $organization,
             $owner,
             $tenant,
-            $unit
+            $unit,
+            $today
+        );
+
+        $lease->status = Lease::STATUS_APPROVED;
+        $lease->save();
+
+        $terminated = $this->terminate(
+            $organization,
+            $lease,
+            $owner,
+            $today
+        );
+
+        $this->assertSame(Lease::STATUS_TERMINATED, $terminated->status);
+        $this->assertSame(
+            $today,
+            $terminated->actual_end_date->toDateString()
+        );
+    }
+
+    public function test_approved_lease_cannot_be_terminated_before_commencement(): void
+    {
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization(
+            $owner,
+            'terminate-approved-future'
+        );
+
+        $tenant = $this->createTenant($organization);
+        $unit = $this->createUnit($organization);
+
+        $tomorrow = CarbonImmutable::now('Africa/Nairobi')
+            ->addDay()
+            ->toDateString();
+
+        $lease = $this->createPendingLease(
+            $organization,
+            $owner,
+            $tenant,
+            $unit,
+            $tomorrow
         );
 
         $lease->status = Lease::STATUS_APPROVED;
@@ -348,7 +395,12 @@ class TerminateLeaseTest extends TestCase
 
         $this->expectException(ValidationException::class);
 
-        $this->terminate($organization, $lease, $owner);
+        $this->terminate(
+            $organization,
+            $lease,
+            $owner,
+            $tomorrow
+        );
     }
 
     public function test_expired_lease_cannot_be_terminated(): void
@@ -783,7 +835,7 @@ class TerminateLeaseTest extends TestCase
         $this->terminate($organization, $lease, $owner);
     }
 
-    public function test_maintenance_unit_cannot_be_used_for_termination(): void
+    public function test_maintenance_unit_does_not_prevent_termination(): void
     {
         $owner = User::factory()->create();
         $organization = $this->createOrganization($owner, 'terminate-maintenance');
@@ -799,8 +851,42 @@ class TerminateLeaseTest extends TestCase
 
         $unit->update(['status' => 'maintenance']);
 
-        $this->expectException(ValidationException::class);
+        $terminated = $this->terminate(
+            $organization,
+            $lease,
+            $owner
+        );
 
-        $this->terminate($organization, $lease, $owner);
+        $this->assertSame(Lease::STATUS_TERMINATED, $terminated->status);
+
+        $this->assertDatabaseHas('units', [
+            'id' => $unit->id,
+            'status' => 'maintenance',
+        ]);
+    }
+
+    public function test_inactive_property_does_not_prevent_termination(): void
+    {
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization($owner, 'terminate-inactive-property');
+        $tenant = $this->createTenant($organization);
+        $unit = $this->createUnit($organization);
+
+        $lease = $this->createActiveLease(
+            $organization,
+            $owner,
+            $tenant,
+            $unit
+        );
+
+        $unit->property->update(['status' => 'inactive']);
+
+        $terminated = $this->terminate(
+            $organization,
+            $lease,
+            $owner
+        );
+
+        $this->assertSame(Lease::STATUS_TERMINATED, $terminated->status);
     }
 }
