@@ -90,6 +90,30 @@ class OrganizationMembership extends Model
         return $this->canManageLeases();
     }
 
+    public function canViewTenants(): bool
+    {
+        return $this->hasRole([
+            self::ROLE_OWNER,
+            self::ROLE_ADMIN,
+            self::ROLE_MANAGER,
+            self::ROLE_MEMBER,
+        ]);
+    }
+
+    public function canManageTenants(): bool
+    {
+        return $this->hasRole([
+            self::ROLE_OWNER,
+            self::ROLE_ADMIN,
+            self::ROLE_MANAGER,
+        ]);
+    }
+
+    public function canChangeTenantStatus(): bool
+    {
+        return $this->canManageTenants();
+    }
+
     public function canManageOrganization(): bool
     {
         return $this->hasRole([

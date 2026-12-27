@@ -27,8 +27,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::livewire('/tenants', 'pages::organizations.tenants.index')
                 ->name('tenants.index');
 
+            Route::livewire('/tenants/{tenant}', 'pages::organizations.tenants.show')
+                ->name('tenants.show');
+
             Route::livewire('/leases', 'pages::organizations.leases.index')
                 ->name('leases.index');
+
             Route::livewire('/leases/{lease}', 'pages::organizations.leases.show')
                 ->name('leases.show');
         });

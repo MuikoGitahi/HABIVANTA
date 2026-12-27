@@ -35,7 +35,7 @@ class Tenant extends Model
         return $this->hasMany(Lease::class);
     }
 
-    public function Invoices(): HasMany
+    public function invoices(): HasMany
     {
         return $this->hasMany(Invoice::class);
     }
@@ -43,6 +43,12 @@ class Tenant extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(Payment::class);
+    }
+
+    public function statusHistories(): HasMany
+    {
+        return $this->hasMany(TenantStatusHistory::class)
+            ->latest();
     }
 
     public function getDisplayNameAttribute(): string

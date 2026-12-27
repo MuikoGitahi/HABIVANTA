@@ -2,6 +2,7 @@
 
 use App\Actions\Tenants\CreateTenant;
 use App\Models\Organization;
+use App\Models\OrganizationMembership;
 use Illuminate\Http\Request;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
@@ -18,6 +19,8 @@ class extends Component
     use WithPagination;
 
     protected Organization $organization;
+
+    protected OrganizationMembership $membership;
 
     #[Locked]
     public string $organizationSlug = '';
@@ -79,16 +82,32 @@ class extends Component
 
         $membership = $organization->memberships()
             ->where('user_id', $user->id)
-            ->where('status', 'active')
-            ->exists();
+            ->where('status', OrganizationMembership::STATUS_ACTIVE)
+            ->first();
 
         abort_unless(
-            $membership,
+            $membership?->canViewTenants() === true,
             403,
-            'You do not have access to this organization.'
+            'You do not have permission to view tenants in this organization.'
         );
 
         $this->organization = $organization;
+        $this->membership = $membership;
+    }
+
+    #[Computed]
+    public function canManageTenants(): bool
+    {
+        return $this->membership->canManageTenants();
+    }
+
+    private function authorizeTenantManagement(): void
+    {
+        abort_unless(
+            $this->membership->canManageTenants(),
+            403,
+            'You do not have permission to manage tenants in this organization.'
+        );
     }
 
     public function updatedSearch(): void
@@ -169,6 +188,8 @@ class extends Component
 
     public function openCreateForm(): void
     {
+        $this->authorizeTenantManagement();
+
         $this->resetValidation();
         $this->resetForm();
 
@@ -202,6 +223,8 @@ class extends Component
 
     public function createTenant(CreateTenant $action): void
     {
+        $this->authorizeTenantManagement();
+
         $this->resetValidation();
 
         $validated = $this->validate([
@@ -303,14 +326,16 @@ class extends Component
             </p>
         </div>
 
-        <button
-            type="button"
-            wire:click="openCreateForm"
-            class="inline-flex items-center gap-2 rounded-lg bg-green-700 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-green-800"
-        >
-            <span class="text-lg leading-none">+</span>
-            Add tenant
-        </button>
+        @if ($this->canManageTenants)
+            <button
+                type="button"
+                wire:click="openCreateForm"
+                class="inline-flex items-center gap-2 rounded-lg bg-green-700 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-green-800"
+            >
+                <span class="text-lg leading-none">+</span>
+                Add tenant
+            </button>
+        @endif
     </div>
 
     {{-- Success message --}}
@@ -324,59 +349,35 @@ class extends Component
     <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
 
         <div class="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
-            <p class="text-sm text-zinc-500 dark:text-zinc-400">
-                Total tenants
-            </p>
-
+            <p class="text-sm text-zinc-500 dark:text-zinc-400">Total tenants</p>
             <p class="mt-3 text-3xl font-semibold text-zinc-900 dark:text-white">
                 {{ $this->tenantCount }}
             </p>
-
-            <p class="mt-2 text-xs text-zinc-500">
-                Registered tenant records
-            </p>
+            <p class="mt-2 text-xs text-zinc-500">Registered tenant records</p>
         </div>
 
         <div class="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
-            <p class="text-sm text-zinc-500 dark:text-zinc-400">
-                Individuals
-            </p>
-
+            <p class="text-sm text-zinc-500 dark:text-zinc-400">Individuals</p>
             <p class="mt-3 text-3xl font-semibold text-zinc-900 dark:text-white">
                 {{ $this->individualCount }}
             </p>
-
-            <p class="mt-2 text-xs text-zinc-500">
-                Individual tenants
-            </p>
+            <p class="mt-2 text-xs text-zinc-500">Individual tenants</p>
         </div>
 
         <div class="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
-            <p class="text-sm text-zinc-500 dark:text-zinc-400">
-                Businesses
-            </p>
-
+            <p class="text-sm text-zinc-500 dark:text-zinc-400">Businesses</p>
             <p class="mt-3 text-3xl font-semibold text-zinc-900 dark:text-white">
                 {{ $this->businessCount }}
             </p>
-
-            <p class="mt-2 text-xs text-zinc-500">
-                Business tenants
-            </p>
+            <p class="mt-2 text-xs text-zinc-500">Business tenants</p>
         </div>
 
         <div class="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
-            <p class="text-sm text-zinc-500 dark:text-zinc-400">
-                Active tenants
-            </p>
-
+            <p class="text-sm text-zinc-500 dark:text-zinc-400">Active tenants</p>
             <p class="mt-3 text-3xl font-semibold text-zinc-900 dark:text-white">
                 {{ $this->activeCount }}
             </p>
-
-            <p class="mt-2 text-xs text-zinc-500">
-                Currently active records
-            </p>
+            <p class="mt-2 text-xs text-zinc-500">Currently active records</p>
         </div>
 
     </div>
@@ -389,7 +390,6 @@ class extends Component
                 <h2 class="font-semibold text-zinc-900 dark:text-white">
                     Your tenants
                 </h2>
-
                 <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
                     View and manage registered tenant records.
                 </p>
@@ -422,9 +422,15 @@ class extends Component
                         <tr wire:key="tenant-{{ $tenant->id }}" class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
 
                             <td class="px-5 py-4">
-                                <p class="font-medium text-zinc-900 dark:text-white">
+                                <a
+                                    href="{{ route('organizations.tenants.show', [
+                                        'organization' => $this->organizationSlug,
+                                        'tenant' => $tenant->id,
+                                    ]) }}"
+                                    class="font-medium text-green-700 transition hover:text-green-800 hover:underline dark:text-green-400 dark:hover:text-green-300"
+                                >
                                     {{ $tenant->display_name }}
-                                </p>
+                                </a>
 
                                 @if ($tenant->tenant_type === 'business' && $tenant->contact_person)
                                     <p class="mt-1 text-xs text-zinc-500">
@@ -471,7 +477,7 @@ class extends Component
                                     {{ $search !== '' ? 'Try another search term.' : 'Register your first tenant to begin managing your tenant records.' }}
                                 </p>
 
-                                @if ($search === '')
+                                @if ($search === '' && $this->canManageTenants)
                                     <button
                                         type="button"
                                         wire:click="openCreateForm"
@@ -493,7 +499,7 @@ class extends Component
     </div>
 
     {{-- Create tenant modal --}}
-    @if ($showCreateForm)
+    @if ($showCreateForm && $this->canManageTenants)
         <div
             class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4"
             wire:click.self="closeCreateForm"
@@ -506,7 +512,6 @@ class extends Component
                         <h2 class="text-lg font-semibold text-zinc-900 dark:text-white">
                             Register a tenant
                         </h2>
-
                         <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
                             Enter the tenant's contact and identification details.
                         </p>
@@ -524,7 +529,6 @@ class extends Component
 
                 <form wire:submit="createTenant" class="space-y-5 p-6">
 
-                    {{-- Tenant type --}}
                     <div>
                         <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">
                             Tenant type *
@@ -543,10 +547,8 @@ class extends Component
                         @enderror
                     </div>
 
-                    {{-- Individual details --}}
                     @if ($tenant_type === 'individual')
                         <div class="grid gap-5 sm:grid-cols-2">
-
                             <div>
                                 <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">
                                     First name *
@@ -580,14 +582,11 @@ class extends Component
                                     <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
                                 @enderror
                             </div>
-
                         </div>
                     @endif
 
-                    {{-- Business details --}}
                     @if ($tenant_type === 'business')
                         <div class="space-y-5">
-
                             <div>
                                 <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">
                                     Business name *
@@ -621,16 +620,13 @@ class extends Component
                                     <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
                                 @enderror
                             </div>
-
                         </div>
                     @endif
 
-                    {{-- Contact details --}}
                     <div class="border-t border-zinc-200 pt-5 dark:border-zinc-700">
                         <h3 class="font-medium text-zinc-900 dark:text-white">
                             Contact information
                         </h3>
-
                         <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
                             Provide at least one primary phone number.
                         </p>
@@ -654,7 +650,6 @@ class extends Component
                     </div>
 
                     <div class="grid gap-5 sm:grid-cols-2">
-
                         <div>
                             <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">
                                 Alternate phone
@@ -688,10 +683,8 @@ class extends Component
                                 <p class="mt-1 text-xs text-red-600">{{ $message }}</p>
                             @enderror
                         </div>
-
                     </div>
 
-                    {{-- Address --}}
                     <div>
                         <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">
                             Address
@@ -709,7 +702,6 @@ class extends Component
                         @enderror
                     </div>
 
-                    {{-- Internal notes --}}
                     <div>
                         <label class="mb-1.5 block text-sm font-medium text-zinc-700 dark:text-zinc-300">
                             Internal notes
@@ -727,9 +719,7 @@ class extends Component
                         @enderror
                     </div>
 
-                    {{-- Form actions --}}
                     <div class="flex flex-wrap justify-end gap-3 border-t border-zinc-200 pt-5 dark:border-zinc-700">
-
                         <button
                             type="button"
                             wire:click="closeCreateForm"
@@ -752,7 +742,6 @@ class extends Component
                                 Saving...
                             </span>
                         </button>
-
                     </div>
 
                 </form>
