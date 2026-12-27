@@ -5,6 +5,7 @@ namespace Tests\Feature\Leases;
 use App\Actions\Leases\CreateLease;
 use App\Actions\Leases\SubmitLeaseForApproval;
 use App\Models\Lease;
+use App\Models\LeaseSubmission;
 use App\Models\Organization;
 use App\Models\OrganizationMembership;
 use App\Models\Tenant;
@@ -140,6 +141,80 @@ class SubmitLeaseForApprovalTest extends TestCase
             'id' => $unit->id,
             'status' => 'available',
         ]);
+    }
+
+    public function test_initial_submission_creates_submission_history(): void
+    {
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization($owner, 'submit-history');
+        $tenant = $this->createTenant($organization);
+        $unit = $this->createUnit($organization);
+        $lease = $this->createDraftLease($organization, $tenant, $unit);
+
+        $this->submit($organization, $lease, $owner);
+
+        $this->assertDatabaseCount('lease_submissions', 1);
+
+        $this->assertDatabaseHas('lease_submissions', [
+            'lease_id' => $lease->id,
+            'submitted_by' => $owner->id,
+        ]);
+
+        $submission = LeaseSubmission::query()
+            ->where('lease_id', $lease->id)
+            ->firstOrFail();
+
+        $this->assertNotNull($submission->submitted_at);
+    }
+
+    public function test_resubmission_creates_new_history_without_overwriting_previous_submission(): void
+    {
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization($owner, 'submit-resubmit-history');
+        $tenant = $this->createTenant($organization);
+        $unit = $this->createUnit($organization);
+        $lease = $this->createDraftLease($organization, $tenant, $unit);
+
+        // Record the initial submission.
+        $this->submit($organization, $lease, $owner);
+
+        $firstSubmission = LeaseSubmission::query()
+            ->where('lease_id', $lease->id)
+            ->firstOrFail();
+
+        $firstSubmissionId = $firstSubmission->id;
+        $firstSubmittedAt = $firstSubmission->submitted_at->toDateTimeString();
+
+        // Simulate the lease being rejected before resubmission.
+        $lease->status = Lease::STATUS_REJECTED;
+        $lease->rejected_by = $owner->id;
+        $lease->rejected_at = now();
+        $lease->rejection_reason = 'Please correct the agreement.';
+        $lease->save();
+
+        // Submit the rejected lease again.
+        $this->submit($organization, $lease, $owner);
+
+        $this->assertDatabaseCount('lease_submissions', 2);
+
+        $this->assertDatabaseHas('lease_submissions', [
+            'id' => $firstSubmissionId,
+            'lease_id' => $lease->id,
+            'submitted_by' => $owner->id,
+            'submitted_at' => $firstSubmittedAt,
+        ]);
+
+        $secondSubmission = LeaseSubmission::query()
+            ->where('lease_id', $lease->id)
+            ->where('id', '!=', $firstSubmissionId)
+            ->firstOrFail();
+
+        $this->assertSame($owner->id, $secondSubmission->submitted_by);
+        $this->assertNotNull($secondSubmission->submitted_at);
+        $this->assertSame(
+            Lease::STATUS_PENDING_APPROVAL,
+            $lease->fresh()->status
+        );
     }
 
     public function test_admin_can_submit_draft_lease_for_approval(): void

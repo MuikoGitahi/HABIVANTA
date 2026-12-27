@@ -5,6 +5,7 @@ namespace App\Actions\Leases;
 use App\Models\Lease;
 use App\Models\Organization;
 use App\Models\OrganizationMembership;
+use App\Models\Unit;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -47,10 +48,40 @@ class SubmitLeaseForApproval
                 );
             }
 
-            $lease = $organization->leases()
+            // Verify organization ownership before accessing the unit.
+            $scopedLease = $organization->leases()
                 ->whereKey($lease->id)
+                ->firstOrFail();
+
+            // Lock the unit first, matching the approval lock order.
+            $unit = Unit::query()
+                ->whereKey($scopedLease->unit_id)
+                ->whereNotIn('status', ['maintenance', 'inactive'])
+                ->whereHas('property', function ($query) use ($organization) {
+                    $query
+                        ->where('organization_id', $organization->id)
+                        ->where('status', 'active');
+                })
+                ->lockForUpdate()
+                ->first();
+
+            if (! $unit) {
+                throw ValidationException::withMessages([
+                    'unit_id' => 'The unit is no longer eligible for this lease.',
+                ]);
+            }
+
+            // Lock and re-resolve the lease after acquiring the unit lock.
+            $lease = $organization->leases()
+                ->whereKey($scopedLease->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            if ($lease->unit_id !== $unit->id) {
+                throw ValidationException::withMessages([
+                    'unit_id' => 'The lease unit could not be verified.',
+                ]);
+            }
 
             if (! in_array($lease->status, [
                 Lease::STATUS_DRAFT,
@@ -72,24 +103,6 @@ class SubmitLeaseForApproval
                 ]);
             }
 
-            $unitIsEligible = $organization->properties()
-                ->where('status', 'active')
-                ->whereHas('units', function ($query) use ($lease) {
-                    $query
-                        ->whereKey($lease->unit_id)
-                        ->whereNotIn('status', [
-                            'maintenance',
-                            'inactive',
-                        ]);
-                })
-                ->exists();
-
-            if (! $unitIsEligible) {
-                throw ValidationException::withMessages([
-                    'unit_id' => 'The unit is no longer eligible for this lease.',
-                ]);
-            }
-
             $lease->status = Lease::STATUS_PENDING_APPROVAL;
 
             // Clear the previous rejection decision when resubmitting.
@@ -98,6 +111,12 @@ class SubmitLeaseForApproval
             $lease->rejection_reason = null;
 
             $lease->save();
+
+            // Preserve every submission, including resubmissions.
+            $lease->submissions()->create([
+                'submitted_by' => $actor->id,
+                'submitted_at' => now(),
+            ]);
 
             return $lease;
         });
