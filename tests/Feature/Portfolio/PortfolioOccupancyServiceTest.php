@@ -4,6 +4,7 @@ namespace Tests\Feature\Portfolio;
 
 use App\Actions\Leases\CreateLease;
 use App\Models\Lease;
+use App\Models\LeaseActivation;
 use App\Models\Organization;
 use App\Models\OrganizationMembership;
 use App\Models\Tenant;
@@ -12,6 +13,7 @@ use App\Models\User;
 use App\Services\Portfolio\PortfolioOccupancyService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class PortfolioOccupancyServiceTest extends TestCase
@@ -140,12 +142,24 @@ class PortfolioOccupancyServiceTest extends TestCase
             'deposit_required' => 15000,
         ]);
 
-        // Status is system-managed and intentionally not mass assignable.
         $lease->forceFill([
             'status' => $status,
         ])->save();
 
         return $lease->refresh();
+    }
+
+    private function activateLease(
+        Lease $lease,
+        string $possessionDate
+    ): LeaseActivation {
+        return LeaseActivation::create([
+            'lease_id' => $lease->id,
+            'activated_by' => null,
+            'activated_at' => now(),
+            'possession_date' => $possessionDate,
+            'notes' => null,
+        ]);
     }
 
     private function occupancy(
@@ -155,7 +169,7 @@ class PortfolioOccupancyServiceTest extends TestCase
             ->calculate($organization);
     }
 
-    public function test_current_approved_lease_counts_as_occupied(): void
+    public function test_current_approved_lease_counts_as_reserved(): void
     {
         $organization = $this->createOrganization();
         $unit = $this->createUnit($organization);
@@ -169,14 +183,89 @@ class PortfolioOccupancyServiceTest extends TestCase
 
         $result = $this->occupancy($organization);
 
-        $this->assertSame(1, $result['occupied_units']);
-        $this->assertSame(0, $result['reserved_units']);
+        $this->assertSame(0, $result['occupied_units']);
+        $this->assertSame(1, $result['reserved_units']);
         $this->assertSame(0, $result['vacant_units']);
-        $this->assertSame(100.0, $result['occupancy_rate']);
+        $this->assertSame(0.0, $result['occupancy_rate']);
+    }
+
+    public function test_approved_lease_remains_reserved_after_contractual_end_date(): void
+    {
+        $organization = $this->createOrganization();
+        $unit = $this->createUnit($organization);
+
+        $this->createLease(
+            $organization,
+            $unit,
+            '2025-01-01',
+            '2025-12-31'
+        );
+
+        $result = $this->occupancy($organization);
+
+        $this->assertSame(0, $result['occupied_units']);
+        $this->assertSame(1, $result['reserved_units']);
+        $this->assertSame(0, $result['vacant_units']);
     }
 
     public function test_current_active_lease_counts_as_occupied(): void
     {
+        $organization = $this->createOrganization();
+        $unit = $this->createUnit($organization);
+
+        $lease = $this->createLease(
+            $organization,
+            $unit,
+            '2026-12-01',
+            '2027-11-30',
+            Lease::STATUS_ACTIVE
+        );
+
+        $this->activateLease($lease, '2026-12-10');
+
+        $result = $this->occupancy($organization);
+
+        $this->assertSame(1, $result['occupied_units']);
+        $this->assertSame(0, $result['reserved_units']);
+        $this->assertSame(0, $result['vacant_units']);
+    }
+
+    public function test_active_lease_uses_possession_date_instead_of_contractual_start_date(): void
+    {
+        $organization = $this->createOrganization();
+        $unit = $this->createUnit($organization);
+
+        $lease = $this->createLease(
+            $organization,
+            $unit,
+            '2026-12-01',
+            '2027-11-30',
+            Lease::STATUS_ACTIVE
+        );
+
+        $this->activateLease($lease, '2026-12-24');
+
+        $result = $this->occupancy($organization);
+
+        $this->assertSame(0, $result['occupied_units']);
+        $this->assertSame(1, $result['reserved_units']);
+        $this->assertSame(0, $result['vacant_units']);
+    }
+
+    public function test_active_lease_without_activation_is_excluded_and_logs_warning(): void
+    {
+        Log::shouldReceive('warning')
+            ->once()
+            ->with(
+                'Active lease has no activation record.',
+                \Mockery::on(function (array $context): bool {
+                    return isset(
+                        $context['lease_id'],
+                        $context['organization_id']
+                    );
+                })
+            );
+
         $organization = $this->createOrganization();
         $unit = $this->createUnit($organization);
 
@@ -190,8 +279,9 @@ class PortfolioOccupancyServiceTest extends TestCase
 
         $result = $this->occupancy($organization);
 
-        $this->assertSame(1, $result['occupied_units']);
-        $this->assertSame(0, $result['vacant_units']);
+        $this->assertSame(0, $result['occupied_units']);
+        $this->assertSame(0, $result['reserved_units']);
+        $this->assertSame(1, $result['vacant_units']);
     }
 
     public function test_future_approved_lease_counts_as_reserved(): void
@@ -214,7 +304,7 @@ class PortfolioOccupancyServiceTest extends TestCase
         $this->assertSame(0.0, $result['occupancy_rate']);
     }
 
-    public function test_current_lease_followed_by_future_lease_counts_only_as_occupied(): void
+    public function test_multiple_approved_leases_for_same_unit_count_as_one_reservation(): void
     {
         $organization = $this->createOrganization();
         $unit = $this->createUnit($organization);
@@ -235,8 +325,8 @@ class PortfolioOccupancyServiceTest extends TestCase
 
         $result = $this->occupancy($organization);
 
-        $this->assertSame(1, $result['occupied_units']);
-        $this->assertSame(0, $result['reserved_units']);
+        $this->assertSame(0, $result['occupied_units']);
+        $this->assertSame(1, $result['reserved_units']);
         $this->assertSame(0, $result['vacant_units']);
     }
 
@@ -253,6 +343,8 @@ class PortfolioOccupancyServiceTest extends TestCase
             Lease::STATUS_TERMINATED
         );
 
+        $this->activateLease($lease, '2026-01-01');
+
         $lease->forceFill([
             'actual_end_date' => '2026-12-23',
         ])->save();
@@ -268,6 +360,26 @@ class PortfolioOccupancyServiceTest extends TestCase
         $result = $this->occupancy($organization);
 
         $this->assertSame(0, $result['occupied_units']);
+        $this->assertSame(1, $result['vacant_units']);
+    }
+
+    public function test_terminated_lease_without_activation_history_does_not_count_as_occupied(): void
+    {
+        $organization = $this->createOrganization();
+        $unit = $this->createUnit($organization);
+
+        $this->createLease(
+            $organization,
+            $unit,
+            '2026-01-01',
+            '2027-12-31',
+            Lease::STATUS_TERMINATED
+        );
+
+        $result = $this->occupancy($organization);
+
+        $this->assertSame(0, $result['occupied_units']);
+        $this->assertSame(0, $result['reserved_units']);
         $this->assertSame(1, $result['vacant_units']);
     }
 
@@ -367,17 +479,20 @@ class PortfolioOccupancyServiceTest extends TestCase
 
         $occupied = $this->createUnit($organization);
         $reserved = $this->createUnit($organization);
-        $this->createUnit($organization);
 
+        $this->createUnit($organization);
         $this->createUnit($organization, 'maintenance');
         $this->createUnit($organization, 'inactive');
 
-        $this->createLease(
+        $activeLease = $this->createLease(
             $organization,
             $occupied,
             '2026-01-01',
-            '2027-12-31'
+            '2027-12-31',
+            Lease::STATUS_ACTIVE
         );
+
+        $this->activateLease($activeLease, '2026-01-01');
 
         $this->createLease(
             $organization,
@@ -432,6 +547,7 @@ class PortfolioOccupancyServiceTest extends TestCase
 
         $this->assertSame('2026-12-23', $result['date']);
         $this->assertSame('Africa/Nairobi', $result['timezone']);
-        $this->assertSame(1, $result['occupied_units']);
+        $this->assertSame(0, $result['occupied_units']);
+        $this->assertSame(1, $result['reserved_units']);
     }
 }

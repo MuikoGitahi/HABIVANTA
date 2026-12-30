@@ -6,13 +6,15 @@ use App\Models\Lease;
 use App\Models\Organization;
 use App\Models\Unit;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Log;
 
 class PortfolioOccupancyService
 {
     /**
      * Calculate portfolio occupancy for an organization.
      *
-     * Occupancy is derived from lease records, never from unit status.
+     * Occupancy is derived from lease status and activation history,
+     * never from contractual start dates or unit status alone.
      */
     public function calculate(Organization $organization): array
     {
@@ -73,11 +75,13 @@ class PortfolioOccupancyService
                 Lease::STATUS_ACTIVE,
                 Lease::STATUS_TERMINATED,
             ])
+            ->with([
+                'activations:id,lease_id,possession_date',
+            ])
             ->get([
+                'id',
                 'unit_id',
                 'status',
-                'start_date',
-                'end_date',
                 'actual_end_date',
             ]);
 
@@ -85,36 +89,55 @@ class PortfolioOccupancyService
         $reservedUnitIds = collect();
 
         foreach ($leases as $lease) {
-            $startDate = $lease->start_date->toDateString();
+            // An approved lease reserves its unit until formally resolved.
+            // Contractual dates do not automatically release the reservation.
+            if ($lease->status === Lease::STATUS_APPROVED) {
+                $reservedUnitIds->push($lease->unit_id);
 
-            if (in_array($lease->status, [
-                Lease::STATUS_APPROVED,
-                Lease::STATUS_ACTIVE,
-            ], true)) {
-                $endDate = $lease->end_date?->toDateString();
+                continue;
+            }
 
-                if (
-                    $startDate <= $today &&
-                    ($endDate === null || $endDate >= $today)
-                ) {
-                    $occupiedUnitIds->push($lease->unit_id);
+            // Use the earliest recorded possession date as the beginning
+            // of the lease's occupancy history.
+            $activation = $lease->activations
+                ->sortBy('possession_date')
+                ->first();
+
+            $possessionDate = $activation?->possession_date?->toDateString();
+
+            if ($lease->status === Lease::STATUS_ACTIVE) {
+                if ($possessionDate === null) {
+                    Log::warning(
+                        'Active lease has no activation record.',
+                        [
+                            'lease_id' => $lease->id,
+                            'organization_id' => $organization->id,
+                        ]
+                    );
+
+                    continue;
                 }
 
-                if (
-                    $lease->status === Lease::STATUS_APPROVED &&
-                    $startDate > $today &&
-                    ($endDate === null || $endDate >= $startDate)
-                ) {
+                if ($possessionDate <= $today) {
+                    $occupiedUnitIds->push($lease->unit_id);
+                } else {
+                    // An active lease with future possession is reserved
+                    // until the recorded possession date.
                     $reservedUnitIds->push($lease->unit_id);
                 }
+
+                continue;
             }
 
             if ($lease->status === Lease::STATUS_TERMINATED) {
                 $actualEndDate = $lease->actual_end_date?->toDateString();
 
+                // A terminated lease only represents occupancy if possession
+                // actually occurred and the termination date has not passed.
                 if (
+                    $possessionDate !== null &&
                     $actualEndDate !== null &&
-                    $startDate <= $today &&
+                    $possessionDate <= $today &&
                     $actualEndDate >= $today
                 ) {
                     $occupiedUnitIds->push($lease->unit_id);
@@ -122,9 +145,10 @@ class PortfolioOccupancyService
             }
         }
 
-        // A currently occupied unit cannot also be classified as reserved.
+        // Each unit can only be counted once.
         $occupiedUnitIds = $occupiedUnitIds->unique();
 
+        // Occupancy takes priority if a unit has multiple qualifying leases.
         $reservedUnitIds = $reservedUnitIds
             ->unique()
             ->diff($occupiedUnitIds);
