@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class PaymentReversal extends Model
 {
     protected $fillable = [
+        'organization_id',
         'payment_id',
         'amount',
         'unallocated_amount',
@@ -21,10 +22,18 @@ class PaymentReversal extends Model
     protected function casts(): array
     {
         return [
+            'organization_id' => 'integer',
+            'payment_id' => 'integer',
             'amount' => 'decimal:2',
             'unallocated_amount' => 'decimal:2',
+            'reversed_by' => 'integer',
             'reversed_at' => 'datetime',
         ];
+    }
+
+    public function organization(): BelongsTo
+    {
+        return $this->belongsTo(Organization::class);
     }
 
     public function payment(): BelongsTo

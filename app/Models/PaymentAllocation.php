@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class PaymentAllocation extends Model
 {
     protected $fillable = [
+        'organization_id',
         'payment_id',
         'invoice_id',
         'amount',
@@ -18,8 +19,17 @@ class PaymentAllocation extends Model
     protected function casts(): array
     {
         return [
+            'organization_id' => 'integer',
+            'payment_id' => 'integer',
+            'invoice_id' => 'integer',
             'amount' => 'decimal:2',
+            'allocated_by' => 'integer',
         ];
+    }
+
+    public function organization(): BelongsTo
+    {
+        return $this->belongsTo(Organization::class);
     }
 
     public function payment(): BelongsTo

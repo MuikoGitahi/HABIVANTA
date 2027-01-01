@@ -14,7 +14,6 @@ use App\Models\PaymentAllocation;
 use App\Models\PaymentAllocationReversal;
 use App\Models\PaymentReversal;
 use App\Models\Tenant;
-use App\Models\Unit;
 use App\Models\User;
 use App\Services\Billing\PaymentBalanceCalculator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -132,6 +131,7 @@ class PaymentBalanceCalculatorTest extends TestCase
         string $amount
     ): PaymentAllocation {
         return $payment->allocations()->create([
+            'organization_id' => $payment->organization_id,
             'invoice_id' => $invoice->id,
             'amount' => $amount,
             'allocated_by' => $actor->id,
@@ -146,6 +146,7 @@ class PaymentBalanceCalculatorTest extends TestCase
         string $reason = 'Test payment reversal'
     ): PaymentReversal {
         return $payment->reversals()->create([
+            'organization_id' => $payment->organization_id,
             'amount' => $amount,
             'unallocated_amount' => $unallocatedAmount,
             'reason' => $reason,
@@ -160,6 +161,7 @@ class PaymentBalanceCalculatorTest extends TestCase
         string $amount
     ): PaymentAllocationReversal {
         return $reversal->allocationReversals()->create([
+            'organization_id' => $reversal->organization_id,
             'payment_allocation_id' => $allocation->id,
             'amount' => $amount,
         ]);
@@ -325,6 +327,7 @@ class PaymentBalanceCalculatorTest extends TestCase
     public function test_draft_and_voided_invoices_have_zero_collectible_balance(): void
     {
         $scenario = $this->createScenario('balance-invoice-status');
+
         $draftInvoice = app(GenerateRentInvoice::class)->handle(
             $scenario['organization'],
             $scenario['lease'],

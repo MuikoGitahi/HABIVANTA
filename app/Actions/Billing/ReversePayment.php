@@ -7,7 +7,6 @@ use App\Models\Organization;
 use App\Models\OrganizationMembership;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
-use App\Models\PaymentAllocationReversal;
 use App\Models\PaymentReversal;
 use App\Models\User;
 use App\Services\Billing\PaymentBalanceCalculator;
@@ -146,8 +145,7 @@ class ReversePayment
 
             $allocationInputs = $validated['allocation_reversals'] ?? [];
 
-            // Always lock the payment first. Allocation actions use
-            // the same lock order.
+            // Always lock the payment first.
             $payment = $organization->payments()
                 ->whereKey($payment->id)
                 ->lockForUpdate()
@@ -159,7 +157,7 @@ class ReversePayment
                 ->sort()
                 ->values();
 
-            // Lock the requested allocations in a consistent order.
+            // Lock allocations in ascending ID order.
             $allocations = $allocationIds->isEmpty()
                 ? collect()
                 : $payment->allocations()
@@ -250,7 +248,6 @@ class ReversePayment
                 );
             }
 
-            // The reversal must reconcile exactly.
             $reconciledAmount = bcadd(
                 $validated['unallocated_amount'],
                 $allocationReversalTotal,
@@ -269,7 +266,6 @@ class ReversePayment
                 ]);
             }
 
-            // Check the payment's total unreversed value.
             $previouslyReversed = $this->sumAmounts(
                 $payment->reversals()->get(['amount'])
             );
@@ -292,8 +288,6 @@ class ReversePayment
                 ]);
             }
 
-            // Only genuinely unallocated funds can be reversed
-            // through the unallocated portion.
             $availableUnallocated = $this->balanceCalculator
                 ->paymentAvailableBalance($payment);
 
@@ -311,6 +305,7 @@ class ReversePayment
             }
 
             $reversal = $payment->reversals()->create([
+                'organization_id' => $organization->id,
                 'amount' => $validated['amount'],
                 'unallocated_amount' => $validated['unallocated_amount'],
                 'reason' => $validated['reason'],
@@ -326,6 +321,7 @@ class ReversePayment
                 );
 
                 $reversal->allocationReversals()->create([
+                    'organization_id' => $organization->id,
                     'payment_allocation_id' => $allocation->id,
                     'amount' => $input['amount'],
                 ]);

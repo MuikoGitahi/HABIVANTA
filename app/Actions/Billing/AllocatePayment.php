@@ -35,8 +35,6 @@ class AllocatePayment
             $data,
             $actor
         ): PaymentAllocation {
-            // Only active owners, administrators, and managers
-            // may allocate payments.
             $membership = $organization->memberships()
                 ->where('user_id', $actor->id)
                 ->where('status', OrganizationMembership::STATUS_ACTIVE)
@@ -80,8 +78,7 @@ class AllocatePayment
                 ]);
             }
 
-            // Always lock the payment first. This lock order must
-            // remain consistent across allocation and reversal actions.
+            // Always lock the payment first.
             $payment = $organization->payments()
                 ->whereKey($payment->id)
                 ->lockForUpdate()
@@ -144,6 +141,7 @@ class AllocatePayment
             }
 
             return $payment->allocations()->create([
+                'organization_id' => $organization->id,
                 'invoice_id' => $invoice->id,
                 'amount' => $validated['amount'],
                 'allocated_by' => $actor->id,
