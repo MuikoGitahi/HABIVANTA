@@ -50,4 +50,9 @@ class PaymentReversal extends Model
     {
         return $this->hasMany(PaymentAllocationReversal::class);
     }
+
+    public function refunds(): HasMany
+    {
+        return $this->hasMany(PaymentRefund::class);
+    }
 }
